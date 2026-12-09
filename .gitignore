@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.DS_Store
+.screenshots/
+.uploads/
+
+# 只保留占位文件，图片和输出结果不入库
+图片文件夹/*
+!图片文件夹/.gitkeep
+输出目录/*
+!输出目录/.gitkeep

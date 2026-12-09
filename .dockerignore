@@ -1,0 +1,10 @@
+.git
+.github
+.gitignore
+__pycache__
+*.pyc
+.DS_Store
+.screenshots
+图片文件夹
+输出目录
+docker-compose.yml

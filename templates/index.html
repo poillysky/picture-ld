@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>图片按编号提取</title>
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --card: #ffffff;
+    --text: #101828;
+    --muted: #667085;
+    --line: #e4e7ec;
+    --accent: #2f6bff;
+    --accent-2: #6b8cff;
+    --ok: #067647;
+    --ok-bg: #ecfdf3;
+    --warn: #b54708;
+    --warn-bg: #fffaeb;
+    --err: #b42318;
+    --err-bg: #fef3f2;
+    --radius: 14px;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 12px 32px rgba(16, 24, 40, .06);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    min-height: 100vh; padding: 40px 20px 56px;
+    background:
+      radial-gradient(900px 400px at 15% -10%, rgba(47, 107, 255, .10), transparent 60%),
+      radial-gradient(700px 400px at 95% 0%, rgba(107, 140, 255, .10), transparent 55%),
+      var(--bg);
+    color: var(--text);
+    font: 14px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; }
+
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 22px; }
+  .logo {
+    width: 44px; height: 44px; flex: none; border-radius: 12px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center; color: #fff;
+    box-shadow: 0 8px 18px rgba(47, 107, 255, .28);
+  }
+  h1 { font-size: 20px; line-height: 1.3; margin: 0; letter-spacing: .2px; }
+  .sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+  code {
+    font: 12px ui-monospace, SFMono-Regular, Menlo, monospace;
+    background: #eef1f6; border-radius: 4px; padding: 1px 5px;
+  }
+
+  .card {
+    background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+    box-shadow: var(--shadow); padding: 24px;
+  }
+
+  /* 固定目录 */
+  .paths { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 20px; }
+  .path-item {
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fcfcfd;
+    min-width: 0;
+  }
+  .path-item span { display: block; font-size: 12px; color: var(--muted); margin-bottom: 2px; }
+  .path-item code {
+    display: block; background: none; padding: 0; color: #344054;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+
+  .field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .field > label { font-size: 13px; font-weight: 600; color: #344054; }
+  .field .hint { font-size: 12px; color: var(--muted); }
+
+  .file-box { display: flex; align-items: center; gap: 10px; }
+  .file-box input[type=file] { display: none; }
+  .file-btn {
+    flex: none; padding: 8px 16px; border-radius: 9px; border: 1px solid var(--line);
+    background: #f9fafb; color: #344054; font-size: 13px; font-weight: 600; cursor: pointer;
+    transition: background .15s, border-color .15s;
+  }
+  .file-btn:hover { background: #f2f4f7; border-color: #d0d5dd; }
+  .file-name { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .opts { display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; margin-top: 18px; }
+  .check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; color: #344054; user-select: none; }
+  .check input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+
+  .actions { display: flex; align-items: center; gap: 10px; margin-top: 20px; padding-top: 18px; border-top: 1px dashed var(--line); }
+  button {
+    font: inherit; border-radius: 9px; padding: 10px 22px; cursor: pointer;
+    border: 1px solid transparent; transition: filter .15s, background .15s, opacity .15s;
+  }
+  .primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2)); color: #fff; font-weight: 600;
+    box-shadow: 0 6px 14px rgba(47, 107, 255, .22);
+  }
+  .primary:hover:not(:disabled) { filter: brightness(1.05); }
+  .ghost { background: #fff; border-color: var(--line); color: #344054; }
+  .ghost:hover:not(:disabled) { background: #f9fafb; }
+  button:disabled { opacity: .45; cursor: not-allowed; box-shadow: none; }
+
+  .progress-row { display: flex; align-items: center; gap: 12px; margin-top: 22px; }
+  .bar { flex: 1; height: 8px; background: #edf0f5; border-radius: 999px; overflow: hidden; }
+  .bar > i {
+    display: block; height: 100%; width: 0; border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .25s ease;
+  }
+  #percent { width: 42px; text-align: right; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #status { margin-top: 8px; font-size: 13px; color: var(--muted); }
+  #status.ok { color: var(--ok); }
+  #status.err { color: var(--err); }
+
+  .stats { display: none; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
+  .stats.show { display: grid; }
+  .stat { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: #fcfcfd; }
+  .stat b { display: block; font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+  .stat span { font-size: 12px; color: var(--muted); }
+  .stat.ok b { color: var(--ok); }
+  .stat.warn b { color: var(--warn); }
+  .stat.err b { color: var(--err); }
+
+  .summary {
+    display: none; margin-top: 14px; padding: 14px 16px; border-radius: 10px;
+    background: var(--ok-bg); border: 1px solid #abefc6; color: #085d3a; font-size: 13px;
+  }
+  .summary.show { display: block; }
+  .summary.warn { background: var(--warn-bg); border-color: #fedf89; color: #7a2e0e; }
+  .summary .links { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-top: 8px; }
+  .summary a {
+    color: inherit; text-underline-offset: 3px;
+    display: inline-flex; align-items: center; gap: 5px; font-weight: 600;
+  }
+  .summary a svg { flex: none; }
+
+  .log-panel { display: none; margin-top: 16px; border: 1px solid #1b2436; border-radius: 10px; overflow: hidden; }
+  .log-panel.show { display: block; }
+  .log-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 14px; background: #16203a; color: #93a4c7; font-size: 12px;
+  }
+  pre#log {
+    margin: 0; height: 260px; overflow: auto; background: #0d1526; color: #cfdcf5;
+    padding: 12px 14px; font: 12px/1.65 ui-monospace, SFMono-Regular, Menlo, monospace;
+    white-space: pre-wrap; word-break: break-all;
+  }
+  pre#log::-webkit-scrollbar { width: 8px; }
+  pre#log::-webkit-scrollbar-thumb { background: #2c3b5c; border-radius: 4px; }
+
+  .foot { margin-top: 16px; text-align: center; font-size: 12px; color: #98a2b3; }
+
+  @media (max-width: 640px) {
+    body { padding: 24px 14px 40px; }
+    .card { padding: 18px; }
+    .paths { grid-template-columns: 1fr; }
+    .stats { grid-template-columns: 1fr; }
+    header { align-items: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="3" width="18" height="18" rx="3"></rect>
+        <circle cx="8.5" cy="8.5" r="1.6"></circle>
+        <path d="M21 15l-4.5-4.5L7 21"></path>
+      </svg>
+    </div>
+    <div>
+      <h1>图片按编号提取</h1>
+      <p class="sub">按清单编号匹配文件名 <code>_</code> 前的部分，把对应图片复制到输出目录</p>
+    </div>
+  </header>
+
+  <form class="card" id="form">
+    <div class="paths">
+      <div class="path-item">
+        <span>图片文件夹</span>
+        <code title="{{ images_dir }}">{{ images_dir }}</code>
+      </div>
+      <div class="path-item">
+        <span>输出目录</span>
+        <code title="{{ output_dir }}">{{ output_dir }}</code>
+      </div>
+    </div>
+
+    <fieldset id="fields" style="border:0;margin:0;padding:0;min-width:0">
+      <div class="field">
+        <label>编号清单（上传 txt）</label>
+        <div class="file-box">
+          <label class="file-btn" for="codes_file">选择 txt</label>
+          <input type="file" id="codes_file" name="codes_file" accept=".txt,.csv,text/plain">
+          <span class="file-name" id="fileName">未选择文件</span>
+        </div>
+        <span class="hint">每行一个编号，支持 UTF-8 / UTF-16 / GBK</span>
+      </div>
+
+      <div class="opts">
+        <label class="check"><input type="checkbox" id="ignore_case" checked> 忽略大小写</label>
+        <label class="check"><input type="checkbox" id="overwrite"> 覆盖已存在的同名文件</label>
+      </div>
+    </fieldset>
+
+    <div class="actions">
+      <button type="submit" class="primary" id="startBtn">开始提取</button>
+      <button type="button" class="ghost" id="cancelBtn" disabled>停止</button>
+    </div>
+
+    <div class="progress-row">
+      <div class="bar"><i id="barFill"></i></div>
+      <span id="percent">0%</span>
+    </div>
+    <div id="status">上传编号清单后开始</div>
+
+    <div class="stats" id="stats">
+      <div class="stat ok"><b id="statCopied">0</b><span>复制成功</span></div>
+      <div class="stat warn"><b id="statSkipped">0</b><span>跳过（已存在）</span></div>
+      <div class="stat err"><b id="statFailed">0</b><span>失败</span></div>
+    </div>
+
+    <div class="summary" id="summary"></div>
+
+    <div class="log-panel" id="logPanel">
+      <div class="log-head"><span>运行日志</span><span id="logCount">0 行</span></div>
+      <pre id="log"></pre>
+    </div>
+  </form>
+
+  <p class="foot">图片格式：jpg / jpeg / png / heic / heif / tif / tiff / bmp / webp / gif</p>
+</div>
+
+<script>
+let jobId = null;
+let logIndex = 0;
+let pollTimer = null;
+let logLines = 0;
+
+const $ = (id) => document.getElementById(id);
+const startBtn = $('startBtn'), cancelBtn = $('cancelBtn');
+const barFill = $('barFill'), percentEl = $('percent');
+const statusEl = $('status'), statsEl = $('stats');
+const summaryEl = $('summary'), logPanel = $('logPanel'), logEl = $('log'), logCount = $('logCount');
+
+$('codes_file').addEventListener('change', () => {
+  const f = $('codes_file').files[0];
+  if (!f) { $('fileName').textContent = '未选择文件'; return; }
+  const size = f.size < 1024 ? f.size + ' B' : (f.size / 1024).toFixed(1) + ' KB';
+  $('fileName').textContent = f.name + '（' + size + '）';
+});
+
+$('form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const file = $('codes_file').files[0];
+  if (!file) {
+    alert('请先选择编号清单 txt 文件');
+    $('codes_file').click();
+    return;
+  }
+
+  const data = new FormData();
+  data.append('codes_file', file);
+  data.append('ignore_case', $('ignore_case').checked ? '1' : '0');
+  data.append('overwrite', $('overwrite').checked ? '1' : '0');
+
+  resetUi();
+  setRunning(true);
+  statusEl.textContent = '任务已提交…';
+
+  try {
+    const res = await fetch('/api/jobs', { method: 'POST', body: data });
+    const json = await readJson(res);
+    if (!res.ok) throw new Error(json.error || ('HTTP ' + res.status));
+    jobId = json.job_id;
+    poll();
+  } catch (err) {
+    finishWithError(err.message);
+  }
+});
+
+cancelBtn.addEventListener('click', async () => {
+  if (!jobId) return;
+  cancelBtn.disabled = true;
+  statusEl.textContent = '正在停止…';
+  try { await fetch('/api/jobs/' + jobId + '/cancel', { method: 'POST' }); } catch (e) {}
+});
+
+function setRunning(running) {
+  startBtn.disabled = running;
+  cancelBtn.disabled = !running;
+  $('fields').disabled = running;
+}
+
+function resetUi() {
+  clearTimeout(pollTimer);
+  logIndex = 0;
+  logLines = 0;
+  logEl.textContent = '';
+  logPanel.classList.add('show');
+  logCount.textContent = '0 行';
+  summaryEl.className = 'summary';
+  summaryEl.innerHTML = '';
+  statsEl.classList.add('show');
+  ['Copied', 'Skipped', 'Failed'].forEach((k) => { $('stat' + k).textContent = '0'; });
+  barFill.style.width = '0%';
+  percentEl.textContent = '0%';
+  statusEl.className = '';
+}
+
+function readJson(res) {
+  return res.text().then((text) => {
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      if (res.status === 413) throw new Error('清单文件太大，请控制在 64MB 以内');
+      throw new Error('服务返回异常（HTTP ' + res.status + '）');
+    }
+  });
+}
+
+async function poll() {
+  if (!jobId) return;
+  try {
+    const res = await fetch('/api/jobs/' + jobId + '?since=' + logIndex);
+    const job = await readJson(res);
+    if (!res.ok) throw new Error(job.error || ('HTTP ' + res.status));
+
+    if (job.logs && job.logs.length) {
+      logEl.textContent += job.logs.join('\n') + '\n';
+      logEl.scrollTop = logEl.scrollHeight;
+      logIndex = job.log_index;
+      logLines += job.logs.length;
+      if (logLines > 2500) {  // 大量编号时只保留最近 2000 行，避免页面卡顿
+        const lines = logEl.textContent.split('\n');
+        logEl.textContent = lines.slice(lines.length - 2000).join('\n');
+        logLines = 2000;
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+      logCount.textContent = logLines + ' 行';
+    }
+
+    $('statCopied').textContent = job.copied;
+    $('statSkipped').textContent = job.skipped;
+    $('statFailed').textContent = job.failed;
+
+    const pct = job.total ? Math.min(100, job.done / job.total * 100) : 0;
+    barFill.style.width = pct.toFixed(1) + '%';
+    percentEl.textContent = Math.floor(pct) + '%';
+    statusEl.className = '';
+    statusEl.textContent = job.phase + (job.total ? '：' + job.done + ' / ' + job.total : '');
+
+    if (job.status === 'running') {
+      pollTimer = setTimeout(poll, 500);
+    } else {
+      finish(job);
+    }
+  } catch (err) {
+    finishWithError(err.message);
+  }
+}
+
+function finish(job) {
+  clearTimeout(pollTimer);
+  setRunning(false);
+  const currentId = job.id;
+  jobId = null;
+
+  if (job.status === 'error') {
+    finishWithError(job.error || '未知错误');
+    return;
+  }
+
+  const cancelled = job.status === 'cancelled';
+  if (!cancelled) {
+    barFill.style.width = '100%';
+    percentEl.textContent = '100%';
+  }
+  statusEl.className = cancelled ? 'err' : 'ok';
+  statusEl.textContent = (cancelled ? '已停止：' : '完成：') + (job.summary || '');
+
+  summaryEl.className = 'summary' + (job.unmatched && job.unmatched.length ? ' warn' : '');
+  summaryEl.innerHTML = '';
+
+  const line = document.createElement('div');
+  line.textContent = '复制成功 ' + job.copied + ' 张，跳过 ' + job.skipped + ' 张，失败 ' + job.failed + ' 张。';
+  summaryEl.appendChild(line);
+
+  const links = document.createElement('div');
+  links.className = 'links';
+
+  if (job.matched_count) {
+    const a = document.createElement('a');
+    a.href = '/api/jobs/' + currentId + '/codes.txt?type=matched';
+    a.textContent = '下载已提取编号（' + job.matched_count + ' 个）';
+    links.appendChild(a);
+  }
+  if (job.unmatched && job.unmatched.length) {
+    const a = document.createElement('a');
+    a.href = '/api/jobs/' + currentId + '/codes.txt?type=unmatched';
+    a.textContent = '下载未匹配编号（' + job.unmatched.length + ' 个）';
+    links.appendChild(a);
+  }
+  if (links.children.length) summaryEl.appendChild(links);
+}
+
+function finishWithError(msg) {
+  clearTimeout(pollTimer);
+  jobId = null;
+  setRunning(false);
+  statusEl.className = 'err';
+  statusEl.textContent = '出错：' + msg;
+}
+</script>
+</body>
+</html>

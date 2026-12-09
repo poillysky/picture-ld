@@ -1,0 +1,14 @@
+services:
+  picture-extract:
+    image: poillysky/picture-ld:latest
+    # 本地自行构建时改用下面两行，注释掉 image
+    # build: .
+    container_name: picture-extract
+    ports:
+      - "8765:8765"
+    volumes:
+      # 图片所在目录（只读）
+      - "./图片文件夹:/data/pictures:ro"
+      # 提取结果输出目录
+      - "./输出目录:/data/output"
+    restart: unless-stopped
