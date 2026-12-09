@@ -445,7 +445,7 @@ def download_codes(job_id):
         abort(404)
     with job.lock:
         lines = job.matched_codes if kind == "matched" else job.unmatched
-    body = "\n".join(lines) + ("\n" if lines else "")
+    body = "\r\n".join(lines) + ("\r\n" if lines else "")
     return Response(body, mimetype="text/plain", headers={
         "Content-Disposition": 'attachment; filename="%s_codes.txt"' % kind,
     })
@@ -494,7 +494,7 @@ def download_extract_codes():
     if not os.path.isdir(src_dir):
         return jsonify({"error": "目录不存在或不可访问：%s" % src_dir}), 400
     codes, _, _ = extract_codes_from_dir(src_dir)
-    body = "\n".join(codes) + ("\n" if codes else "")
+    body = "\r\n".join(codes) + ("\r\n" if codes else "")
     return Response(body, mimetype="text/plain; charset=utf-8", headers={
         "Content-Disposition": 'attachment; filename="extracted_codes.txt"',
     })
