@@ -10,3 +10,11 @@ __pycache__/
 !图片文件夹/.gitkeep
 输出目录/*
 !输出目录/.gitkeep
+筛选图片/*
+!筛选图片/.gitkeep
+目录A/*
+!目录A/.gitkeep
+目录B/*
+!目录B/.gitkeep
+目录C/*
+!目录C/.gitkeep

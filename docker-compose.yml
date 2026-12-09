@@ -11,4 +11,10 @@ services:
       - "./图片文件夹:/data/pictures:ro"
       # 提取结果输出目录
       - "./输出目录:/data/output"
+      # 已筛选图片目录，用于反查编号（只读）
+      - "./筛选图片:/data/selected:ro"
+      # 目录对比：目录A 为已有图片，目录B 为新批次，目录C 接收 B 中不属于 A 的图片
+      - "./目录A:/data/diff_a:ro"
+      - "./目录B:/data/diff_b:ro"
+      - "./目录C:/data/diff_c"
     restart: unless-stopped

@@ -25,6 +25,10 @@ app.config["MAX_CONTENT_LENGTH"] = 64 * 1024 * 1024
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_IMAGES_DIR = os.environ.get("DEFAULT_IMAGES_DIR", os.path.join(BASE_DIR, "图片文件夹"))
 DEFAULT_OUTPUT_DIR = os.environ.get("DEFAULT_OUTPUT_DIR", os.path.join(BASE_DIR, "输出目录"))
+DEFAULT_SELECTED_DIR = os.environ.get("DEFAULT_SELECTED_DIR", os.path.join(BASE_DIR, "筛选图片"))
+DEFAULT_DIFF_A = os.environ.get("DEFAULT_DIFF_A", os.path.join(BASE_DIR, "目录A"))
+DEFAULT_DIFF_B = os.environ.get("DEFAULT_DIFF_B", os.path.join(BASE_DIR, "目录B"))
+DEFAULT_DIFF_OUT = os.environ.get("DEFAULT_DIFF_OUT", os.path.join(BASE_DIR, "目录C"))
 PORT = int(os.environ.get("PORT", "8765"))
 JOB_TTL_SECONDS = 3600
 LOG_KEEP = 2000
@@ -247,12 +251,90 @@ def run_job(job, images_dir, out_dir, codes, ignore_case, overwrite):
             job.finished_at = time.time()
 
 
+def code_of(name):
+    """取文件名第一个 _ 前的内容作为编号"""
+    stem = unicodedata.normalize("NFC", os.path.splitext(name)[0]).strip()
+    return stem.split("_", 1)[0].strip()
+
+
+def run_diff_job(job, a_dir, b_dir, out_dir):
+    """把 B 中编号未在 A 出现过的图片复制到差异输出目录"""
+    try:
+        job.set_phase("扫描目录A")
+        _, files_a = index_images(a_dir, True)
+        codes_a = set()
+        for _, _, name, _ in files_a:
+            code = code_of(name)
+            if code:
+                codes_a.add(code.lower())
+        job.log("目录A：%d 张图片、%d 个编号" % (len(files_a), len(codes_a)))
+
+        job.set_phase("扫描目录B")
+        _, files_b = index_images(b_dir, True)
+        job.log("目录B：%d 张图片" % len(files_b))
+
+        job.set_phase("比对编号")
+        todo = []
+        for _, path, name, rel in files_b:
+            code = code_of(name)
+            if code and code.lower() not in codes_a:
+                todo.append((path, name, rel))
+        with job.lock:
+            job.total = len(todo)
+        job.log("目录B 中有 %d 张图片的编号不在目录A 中" % len(todo))
+
+        job.set_phase("复制图片")
+        written = set()
+        for path, name, rel in todo:
+            if job.cancel_event.is_set():
+                break
+            dst = os.path.join(out_dir, name)
+            if dst in written:
+                with job.lock:
+                    job.skipped += 1
+                job.log("[跳过] %s：与 %s 下的同名文件重复" % (name, rel))
+            elif os.path.exists(dst):
+                with job.lock:
+                    job.skipped += 1
+            else:
+                try:
+                    shutil.copy2(path, dst)
+                    written.add(dst)
+                    with job.lock:
+                        job.copied += 1
+                except OSError as e:
+                    job.log("[失败] %s：%s" % (name, e))
+                    with job.lock:
+                        job.failed += 1
+            with job.lock:
+                job.done += 1
+
+        with job.lock:
+            job.summary = ("目录A %d 张图 / %d 个编号，目录B %d 张图；"
+                           "提取 %d 张，跳过 %d 张（同名已存在），失败 %d 张"
+                           % (len(files_a), len(codes_a), len(files_b),
+                              job.copied, job.skipped, job.failed))
+            job.status = "cancelled" if job.cancel_event.is_set() else "done"
+            job.phase = "已停止" if job.cancel_event.is_set() else "完成"
+            job.finished_at = time.time()
+    except Exception as e:
+        with job.lock:
+            job.status = "error"
+            job.phase = "出错"
+            job.error = str(e)
+            job.finished_at = time.time()
+
+
 @app.get("/")
 def index():
     return render_template(
         "index.html",
         images_dir=DEFAULT_IMAGES_DIR,
         output_dir=DEFAULT_OUTPUT_DIR,
+        selected_dir=DEFAULT_SELECTED_DIR,
+        diff_a=DEFAULT_DIFF_A,
+        diff_b=DEFAULT_DIFF_B,
+        diff_out=DEFAULT_DIFF_OUT,
     )
 
 
@@ -308,6 +390,29 @@ def create_job():
     return jsonify({"job_id": job.id})
 
 
+@app.post("/api/diff")
+def create_diff_job():
+    """创建目录对比任务：B 中编号不存在于 A 的图片复制到差异输出目录"""
+    cleanup_jobs()
+    a_dir = DEFAULT_DIFF_A
+    b_dir = DEFAULT_DIFF_B
+    out_dir = DEFAULT_DIFF_OUT
+    for label, d in (("目录A", a_dir), ("目录B", b_dir)):
+        if not os.path.isdir(d):
+            return jsonify({"error": "%s不存在或不可访问：%s" % (label, d)}), 400
+    if os.path.realpath(a_dir) == os.path.realpath(b_dir):
+        return jsonify({"error": "目录A 和 目录B 不能是同一个目录"}), 400
+    try:
+        os.makedirs(out_dir, exist_ok=True)
+    except OSError as e:
+        return jsonify({"error": "无法创建差异输出目录：%s" % e}), 400
+    job = Job()
+    with jobs_lock:
+        jobs[job.id] = job
+    threading.Thread(target=run_diff_job, args=(job, a_dir, b_dir, out_dir), daemon=True).start()
+    return jsonify({"job_id": job.id}), 201
+
+
 @app.get("/api/jobs/<job_id>")
 def get_job(job_id):
     with jobs_lock:
@@ -346,7 +451,60 @@ def download_codes(job_id):
     })
 
 
+def extract_codes_from_dir(src_dir):
+    """扫描目录（含子目录）下所有图片，取文件名第一个 _ 前的内容作为编号并去重。"""
+    _, files = index_images(src_dir, True)
+    codes, seen = [], set()
+    no_sep = 0
+    for _, _, name, _ in files:
+        stem = unicodedata.normalize("NFC", os.path.splitext(name)[0]).strip()
+        if "_" not in stem:
+            no_sep += 1
+        code = stem.split("_", 1)[0].strip()
+        if not code:
+            continue
+        k = code.lower()
+        if k in seen:
+            continue
+        seen.add(k)
+        codes.append(code)
+    return codes, len(files), no_sep
+
+
+@app.get("/api/extract-codes")
+def extract_codes():
+    """扫描筛选图片目录，返回其中的编号列表"""
+    src_dir = (request.args.get("dir") or DEFAULT_SELECTED_DIR).strip()
+    if not os.path.isdir(src_dir):
+        return jsonify({"error": "目录不存在或不可访问：%s" % src_dir}), 400
+    codes, images, no_sep = extract_codes_from_dir(src_dir)
+    return jsonify({
+        "dir": src_dir,
+        "images": images,
+        "count": len(codes),
+        "no_sep": no_sep,
+        "codes": codes,
+    })
+
+
+@app.get("/api/extract-codes/codes.txt")
+def download_extract_codes():
+    """把筛选图片目录中提取出的编号以 txt 下载"""
+    src_dir = (request.args.get("dir") or DEFAULT_SELECTED_DIR).strip()
+    if not os.path.isdir(src_dir):
+        return jsonify({"error": "目录不存在或不可访问：%s" % src_dir}), 400
+    codes, _, _ = extract_codes_from_dir(src_dir)
+    body = "\n".join(codes) + ("\n" if codes else "")
+    return Response(body, mimetype="text/plain; charset=utf-8", headers={
+        "Content-Disposition": 'attachment; filename="extracted_codes.txt"',
+    })
+
+
 if __name__ == "__main__":
     os.makedirs(DEFAULT_IMAGES_DIR, exist_ok=True)
     os.makedirs(DEFAULT_OUTPUT_DIR, exist_ok=True)
+    os.makedirs(DEFAULT_SELECTED_DIR, exist_ok=True)
+    os.makedirs(DEFAULT_DIFF_A, exist_ok=True)
+    os.makedirs(DEFAULT_DIFF_B, exist_ok=True)
+    os.makedirs(DEFAULT_DIFF_OUT, exist_ok=True)
     app.run(host="0.0.0.0", port=PORT, threaded=True)
