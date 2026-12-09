@@ -68,25 +68,24 @@ def parse_codes(text):
 
 def index_images(src_dir, ignore_case):
     """
-    扫描源目录中的图片，按文件名主干排序，便于按编号前缀二分查找。
-    返回 (排序后的键列表, [(键, 路径, 文件名), ...])。
+    递归扫描源目录中的图片，按文件名主干排序，便于按编号前缀二分查找。
+    跳过隐藏目录及 NAS 缩略图目录（@eaDir、#recycle 等）。
+    返回 (排序后的键列表, [(键, 路径, 文件名, 相对目录), ...])。
     """
+    skip_dirs = {"@eaDir", "#recycle", "$RECYCLE.BIN"}
     files = []
-    with os.scandir(src_dir) as it:
-        for entry in it:
-            try:
-                if not entry.is_file():
-                    continue
-            except OSError:
-                continue
-            stem, ext = os.path.splitext(entry.name)
+    for root, dirs, names in os.walk(src_dir, onerror=lambda e: None):
+        dirs[:] = [d for d in dirs if not d.startswith(".") and d not in skip_dirs]
+        for name in names:
+            stem, ext = os.path.splitext(name)
             if ext.lower() not in IMAGE_EXTS:
                 continue
             key = unicodedata.normalize("NFC", stem)
             if ignore_case:
                 key = key.lower()
-            files.append((key, entry.path, entry.name))
-    files.sort(key=lambda x: x[0])
+            rel = os.path.relpath(root, src_dir)
+            files.append((key, os.path.join(root, name), name, rel))
+    files.sort(key=lambda x: (x[0], x[3]))
     return [f[0] for f in files], files
 
 
@@ -102,9 +101,9 @@ def match_files(keys, files, code, ignore_case):
     i = bisect.bisect_left(keys, key)
     n = len(files)
     while i < n:
-        stem_key, path, name = files[i]
+        stem_key, path, name, rel = files[i]
         if stem_key == key or stem_key.startswith(key + "_"):
-            result.append((path, name))
+            result.append((path, name, rel))
         elif not stem_key.startswith(key):
             break
         i += 1
@@ -176,7 +175,7 @@ def run_job(job, images_dir, out_dir, codes, ignore_case, overwrite):
         job.log("清单中共 %d 个编号" % len(codes))
 
         keys, files = index_images(images_dir, ignore_case)
-        job.log("文件夹中共找到 %d 个图片文件" % len(files))
+        job.log("文件夹中共找到 %d 个图片文件（含子目录）" % len(files))
 
         job.set_phase("匹配编号")
         plan, unmatched, matched_codes = [], [], []
@@ -187,9 +186,9 @@ def run_job(job, images_dir, out_dir, codes, ignore_case, overwrite):
                 unmatched.append(code)
                 continue
             matched_codes.append(code)
-            fresh = [(p, n) for p, n in matched if p not in seen_paths]
+            fresh = [(p, n, r) for p, n, r in matched if p not in seen_paths]
             if fresh:
-                seen_paths.update(p for p, _ in fresh)
+                seen_paths.update(p for p, _, _ in fresh)
                 plan.append((code, fresh))
             else:
                 job.log("%s：图片已包含在其他编号中，不重复复制" % code)
@@ -202,19 +201,25 @@ def run_job(job, images_dir, out_dir, codes, ignore_case, overwrite):
                 % (len(matched_codes), job.total, len(unmatched)))
 
         job.set_phase("复制图片")
+        written = set()
         for code, matched in plan:
             if job.cancel_event.is_set():
                 break
-            for src_path, name in matched:
+            for src_path, name, rel in matched:
                 if job.cancel_event.is_set():
                     break
                 dst = os.path.join(out_dir, name)
-                if os.path.exists(dst) and not overwrite:
+                if dst in written:
+                    with job.lock:
+                        job.skipped += 1
+                    job.log("[跳过] %s：与 %s 下的同名文件重复" % (name, rel))
+                elif os.path.exists(dst) and not overwrite:
                     with job.lock:
                         job.skipped += 1
                 else:
                     try:
                         shutil.copy2(src_path, dst)
+                        written.add(dst)
                         with job.lock:
                             job.copied += 1
                     except OSError as e:

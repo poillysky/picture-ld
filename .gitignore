@@ -3,6 +3,7 @@ __pycache__/
 .DS_Store
 .screenshots/
 .uploads/
+*.tar.gz
 
 # 只保留占位文件，图片和输出结果不入库
 图片文件夹/*
